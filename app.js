@@ -1,100 +1,41 @@
- Configurez ces deux valeurs avec votre projet Supabase (voir README.md).
-const SUPABASE_URL = "https://VOTRE-PROJET.supabase.co";
-const SUPABASE_ANON_KEY = "VOTRE_CLE_ANON_PUBLIQUE";
-const configured = !SUPABASE_URL.includes("VOTRE-PROJET") && !SUPABASE_ANON_KEY.includes("VOTRE_CLE");
-const db = configured && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
-
-const $ = id => document.getElementById(id);
-const demoListings = [
- {id:"demo1",title:"Sac à dos noir trouvé près d’un arrêt",status:"found",category:"Sacs et accessoires",country:"Togo",city:"Lomé · Tokoin",event_date:"2026-11-25",description:"Sac à dos noir avec une petite attache rouge. Trouvé près de l’arrêt de bus. Le propriétaire pourra décrire son contenu.",image_url:"",created_at:"2026-11-25T10:00:00Z"},
- {id:"demo2",title:"Téléphone retrouvé dans un taxi",status:"found",category:"Électronique",country:"Bénin",city:"Cotonou · Haie Vive",event_date:"2026-11-24",description:"Téléphone avec coque bleue, retrouvé sur la banquette arrière d’un taxi.",image_url:"",created_at:"2026-11-24T10:00:00Z"},
- {id:"demo3",title:"Portefeuille marron perdu",status:"lost",category:"Sacs et accessoires",country:"France",city:"Paris · 11e",event_date:"2026-11-22",description:"Portefeuille en cuir marron. Merci de ne pas publier les documents qu’il pourrait contenir.",image_url:"",created_at:"2026-11-22T10:00:00Z"}
-];
-let listings = [...demoListings], user = null, authMode = "login", activeListing = null, activeConversation = null, messageChannel = null, refreshTimer = null;
-
-function toast(message){const el=$("toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3000)}
-function showModal(id){$(id).classList.remove("hidden")}
-function hideModal(id){$(id).classList.add("hidden")}
-document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>b.closest(".modal").classList.add("hidden")));
-document.querySelectorAll(".modal").forEach(m=>m.addEventListener("click",e=>{if(e.target===m)m.classList.add("hidden")}));
-function escapeHTML(s=""){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function dateLabel(d){if(!d)return "";return new Date(d+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"})}
-function render(){
- const q=$("searchInput").value.trim().toLowerCase(),cat=$("categoryFilter").value,place=$("placeFilter").value.trim().toLowerCase();
- let rows=listings.filter(x=>(!q||(x.title+" "+x.description+" "+x.category).toLowerCase().includes(q))&&(!cat||x.category===cat)&&(!place||(x.country+" "+x.city).toLowerCase().includes(place)));
- rows.sort((a,b)=>$("sortFilter").value==="new"?new Date(b.created_at)-new Date(a.created_at):new Date(a.created_at)-new Date(b.created_at));
- $("resultCount").textContent=`${rows.length} annonce${rows.length>1?"s":""} trouvée${rows.length>1?"s":""}`;
- $("listingGrid").innerHTML=rows.map(x=>`<article class="listing-card" data-id="${escapeHTML(x.id)}"><div class="listing-image">${x.image_url?`<img src="${escapeHTML(x.image_url)}" alt="">`:`<div class="placeholder-art">${x.category==="Électronique"?"📱":x.category==="Documents"?"📄":x.category==="Clés"?"🔑":x.category==="Bijoux"?"💍":x.category==="Vêtements"?"🧥":"🎒"}</div>`}<span class="status-tag ${x.status}">${x.status==="found"?"OBJET TROUVÉ":"OBJET PERDU"}</span></div><div class="card-content"><div class="card-meta"><span>${escapeHTML(x.category)}</span><span>${dateLabel(x.event_date)}</span></div><h3>${escapeHTML(x.title)}</h3><p>${escapeHTML(x.description.slice(0,105))}${x.description.length>105?"…":""}</p><div class="card-location">⌖ &nbsp;${escapeHTML(x.city)}, ${escapeHTML(x.country)}</div></div></article>`).join("");
- $("emptyState").classList.toggle("hidden",rows.length!==0);
- document.querySelectorAll(".listing-card").forEach(c=>c.addEventListener("click",()=>openDetail(c.dataset.id)));
-}
-async function loadListings(){
- if(!db){listings=[...demoListings];render();return}
- const {data,error}=await db.from("listings").select("*").eq("is_active",true).order("created_at",{ascending:false}).limit(100);
- if(error){console.error(error);toast("Impossible de charger les annonces.");return}
- listings=data||[];render();
-}
-function openDetail(id){
- activeListing=listings.find(x=>x.id===id);if(!activeListing)return;
- const x=activeListing;
- $("detailContent").innerHTML=`${x.image_url?`<img class="detail-photo" src="${escapeHTML(x.image_url)}" alt="Photo de l’objet">`:`<div class="detail-photo placeholder-art">🔎</div>`}<div class="card-meta" style="margin-top:18px"><span>${escapeHTML(x.category)}</span><span>${x.status==="found"?"OBJET TROUVÉ":"OBJET PERDU"}</span></div><h2>${escapeHTML(x.title)}</h2><p class="detail-description">${escapeHTML(x.description)}</p><p class="detail-description">⌖ ${escapeHTML(x.city)}, ${escapeHTML(x.country)}<br>◷ ${dateLabel(x.event_date)}</p><div class="detail-actions"><button class="btn btn-dark" id="contactOwner">Contacter en privé ↗</button></div><p class="form-message">Ne partagez pas de code, mot de passe ou information bancaire dans la conversation.</p>`;
- $("contactOwner").addEventListener("click",startConversation);showModal("detailModal");
-}
-async function startConversation(){
- if(!db){toast("La messagerie nécessite la configuration Supabase.");return}
- if(!user){hideModal("detailModal");setAuthMode("login");showModal("authModal");toast("Connectez-vous pour envoyer un message.");return}
- if(activeListing.user_id===user.id){toast("Vous ne pouvez pas vous contacter vous-même.");return}
- const {data:convId,error}=await db.rpc("get_or_create_conversation",{p_listing_id:activeListing.id});
- if(error){toast(error.message);return}
- activeConversation=convId;hideModal("detailModal");$("chatAbout").textContent=activeListing.title;showModal("chatModal");await loadMessages();
- if(messageChannel)db.removeChannel(messageChannel);
- messageChannel=db.channel("chat-"+convId).on("postgres_changes",{event:"INSERT",schema:"public",table:"messages",filter:"conversation_id=eq."+convId},payload=>appendMessage(payload.new)).subscribe();
-}
-function appendMessage(m){
- const node=document.createElement("div");node.className="bubble"+(m.sender_id===user?.id?" mine":"");node.innerHTML=`${escapeHTML(m.body)}<small>${new Date(m.created_at).toLocaleString("fr-FR",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short"})}</small>`;$("messages").appendChild(node);$("messages").scrollTop=$("messages").scrollHeight;
-}
-async function loadMessages(){
- const {data,error}=await db.from("messages").select("*").eq("conversation_id",activeConversation).order("created_at");
- if(error){$("chatMessage").textContent=error.message;return}
- $("messages").innerHTML="";(data||[]).forEach(appendMessage);
-}
-function setAuthMode(mode){authMode=mode;$("authTitle").textContent=mode==="login"?"Heureux de vous revoir.":"Créer votre compte";$("authSubmit").textContent=mode==="login"?"Se connecter":"Créer mon compte";$("switchAuth").innerHTML=mode==="login"?'Pas encore de compte ? <button type="button">Créer un compte</button>':'Déjà inscrit ? <button type="button">Se connecter</button>';$("switchAuth").querySelector("button").onclick=()=>setAuthMode(mode==="login"?"signup":"login");$("authMessage").textContent=""}
-$("loginBtn").onclick=()=>{setAuthMode("login");showModal("authModal")};
-$("switchAuth").querySelector("button").onclick=()=>setAuthMode("signup");
-$("authForm").addEventListener("submit",async e=>{e.preventDefault();if(!db){$("authMessage").textContent="Configurez Supabase dans app.js pour activer les comptes.";return}
- const email=$("authEmail").value,password=$("authPassword").value;$("authMessage").textContent="Patientez…";
- const result=authMode==="login"?await db.auth.signInWithPassword({email,password}):await db.auth.signUp({email,password});
- if(result.error){$("authMessage").textContent=result.error.message;return}
- if(authMode==="signup"&&!result.data.session){$("authMessage").textContent="Compte créé. Vérifiez votre e-mail pour confirmer votre adresse.";return}
- user=result.data.user;hideModal("authModal");updateAccount();toast("Connexion réussie.");});
-async function updateAccount(){
- $("loginBtn").classList.toggle("hidden",!!user);$("accountBtn").classList.toggle("hidden",!user);
- if(user){$("accountBtn").textContent=(user.email||"U").slice(0,1).toUpperCase();$("accountBtn").onclick=async()=>{if(confirm("Voulez-vous vous déconnecter ?")){await db.auth.signOut();user=null;updateAccount();toast("Vous êtes déconnecté.");}}}
-}
-function openPublish(){if(!db){toast("Connectez Supabase pour publier une annonce visible par tous.");return}if(!user){setAuthMode("login");showModal("authModal");toast("Connectez-vous pour publier une annonce.");return}$("listingMessage").textContent="";showModal("publishModal")}
-["publishTop","heroPublish","ctaPublish"].forEach(id=>$(id).onclick=openPublish);
-$("listingForm").addEventListener("submit",async e=>{
- e.preventDefault();if(!user||!db)return;
- const msg=$("listingMessage");msg.textContent="Publication en cours…";
- let image_url=null;const file=$("photo").files[0];
- if(file){if(!file.type.startsWith("image/")||file.size>5*1024*1024){msg.textContent="Choisissez une image de 5 Mo maximum.";return}
- const ext=file.name.split(".").pop().toLowerCase(),path=`${user.id}/${crypto.randomUUID()}.${ext}`;
- const up=await db.storage.from("listing-photos").upload(path,file,{upsert:false,contentType:file.type});
- if(up.error){msg.textContent="Photo : "+up.error.message;return}
- image_url=db.storage.from("listing-photos").getPublicUrl(path).data.publicUrl;
+// Remplacez ces valeurs par celles de votre projet Supabase.
+const SUPABASE_URL="https://VOTRE-PROJET.supabase.co",SUPABASE_ANON_KEY="VOTRE_CLE_ANON";
+const ready=!SUPABASE_URL.includes("VOTRE-PROJET")&&!SUPABASE_ANON_KEY.includes("VOTRE_CLE");
+const sb=ready?supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY):null;
+const $=id=>document.getElementById(id);let user=null,rows=[],selected=null,conversation=null,channel=null,signup=false;
+const LOCAL_KEY="objets_trouves_local_listings_v1";
+const demo=[{id:"d1",title:"Sac à dos noir trouvé près d’un arrêt",status:"found",category:"Sacs et accessoires",country:"Togo",city:"Lomé · Tokoin",event_date:"2026-11-25",description:"Sac à dos noir avec une petite attache rouge. Trouvé près de l’arrêt de bus.",image_url:"",created_at:"2026-11-25"},{id:"d2",title:"Téléphone retrouvé dans un taxi",status:"found",category:"Électronique",country:"Bénin",city:"Cotonou",event_date:"2026-11-24",description:"Téléphone avec coque bleue, retrouvé sur la banquette arrière.",image_url:"",created_at:"2026-11-24"},{id:"d3",title:"Portefeuille marron perdu",status:"lost",category:"Sacs et accessoires",country:"France",city:"Paris",event_date:"2026-11-22",description:"Portefeuille en cuir marron. Merci de décrire son contenu pour vérifier.",image_url:"",created_at:"2026-11-22"}];
+const esc=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function modal(id,show=true){$(id).hidden=!show}
+function render(){let q=$("q").value.toLowerCase(),cat=$("cat").value,place=$("place").value.toLowerCase();let a=rows.filter(x=>(!q||(x.title+" "+x.description).toLowerCase().includes(q))&&(!cat||x.category===cat)&&(!place||(x.city+" "+x.country).toLowerCase().includes(place)));$("count").textContent=a.length+" annonce(s)";$("grid").innerHTML=a.map(x=>`<article class="card" data-id="${esc(x.id)}"><div class="photo">${x.image_url?`<img src="${esc(x.image_url)}">`:"🔎"}</div><div><small>${x.status==="found"?"OBJET TROUVÉ":"OBJET PERDU"} · ${esc(x.category)}</small><h3>${esc(x.title)}</h3><p>${esc(x.description.slice(0,110))}</p><p class="loc">⌖ ${esc(x.city)}, ${esc(x.country)} · ${esc(x.event_date)}</p></div></article>`).join("");document.querySelectorAll(".card").forEach(c=>c.onclick=()=>detail(c.dataset.id))}
+async function load(){if(!sb){let saved=[];try{saved=JSON.parse(localStorage.getItem(LOCAL_KEY)||"[]")}catch(e){}rows=[...saved,...demo];render();return}let r=await sb.from("listings").select("*").eq("is_active",true).order("created_at",{ascending:false});if(r.error){alert(r.error.message);return}rows=r.data||[];render()}
+function auth(){modal("authM")}
+$("login").onclick=auth;$("switch").onclick=()=>{signup=!signup;$("authTitle").textContent=signup?"Créer votre compte":"Heureux de vous revoir";$("switch").textContent=signup?"Se connecter":"Créer un compte";$("authMsg").textContent=""};
+$("authForm").onsubmit=async e=>{e.preventDefault();if(!sb){$("authMsg").textContent="Configurez Supabase dans app.js.";return}let r=signup?await sb.auth.signUp({email:$("email").value,password:$("password").value}):await sb.auth.signInWithPassword({email:$("email").value,password:$("password").value});if(r.error){$("authMsg").textContent=r.error.message;return}user=r.data.user;if(signup&&!r.data.session){$("authMsg").textContent="Vérifiez votre e-mail pour confirmer votre compte.";return}modal("authM",false);account()};
+function account(){if(user){$("login").textContent="Déconnexion";$("login").onclick=async()=>{await sb.auth.signOut();user=null;$("login").textContent="Connexion";$("login").onclick=auth}}else{$("login").textContent="Connexion";$("login").onclick=auth}}
+function publish(){if(sb&&!user){auth();return}$("pubMsg").textContent=sb?"":"Mode aperçu : cette annonce sera enregistrée uniquement dans ce navigateur. Connectez Supabase pour la partager avec tous.";modal("pubM")}
+["publishTop","heroPublish"].forEach(id=>$(id).onclick=publish);
+$("listingForm").onsubmit=async e=>{
+ e.preventDefault();
+ const photo=$("photo").files[0];
+ if(photo&&photo.size>5*1024*1024){$("pubMsg").textContent="Photo limitée à 5 Mo.";return}
+ const data={title:$("title").value.trim(),status:$("status").value,category:$("category").value,country:$("country").value.trim(),city:$("city").value.trim(),event_date:$("date").value,description:$("desc").value.trim(),image_url:null,created_at:new Date().toISOString()};
+ if(!sb){
+  if(photo){if(photo.size>1200000){$("pubMsg").textContent="En mode aperçu, la photo doit faire moins de 1,2 Mo. Réduisez-la ou configurez Supabase.";return}data.image_url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(photo)})}
+  data.id="local-"+Date.now();
+  try{const saved=JSON.parse(localStorage.getItem(LOCAL_KEY)||"[]");saved.unshift(data);localStorage.setItem(LOCAL_KEY,JSON.stringify(saved))}catch(err){$("pubMsg").textContent="Le stockage du navigateur est plein. Réessayez sans photo.";return}
+  $("listingForm").reset();modal("pubM",false);await load();alert("Annonce enregistrée sur cet appareil. Pour la rendre visible à tous, configurez Supabase.");return;
  }
- const payload={user_id:user.id,title:$("title").value.trim(),status:$("status").value,category:$("category").value,country:$("country").value.trim(),city:$("city").value.trim(),event_date:$("eventDate").value,description:$("description").value.trim(),image_url};
- const {error}=await db.from("listings").insert(payload);
- if(error){msg.textContent=error.message;return}
- $("listingForm").reset();hideModal("publishModal");await loadListings();toast("Votre annonce est publiée.");
-});
-$("messageForm").addEventListener("submit",async e=>{e.preventDefault();const body=$("messageInput").value.trim();if(!body||!activeConversation)return;
- const {error}=await db.from("messages").insert({conversation_id:activeConversation,sender_id:user.id,body});
- if(error){$("chatMessage").textContent=error.message;return}$("messageInput").value="";});
-["searchInput","categoryFilter","placeFilter","sortFilter"].forEach(id=>$(id).addEventListener(id==="searchInput"?"input":"change",render));
-$("searchBtn").onclick=render;$("loadDemo").onclick=()=>{if(!db){listings=[...demoListings];render();toast("Exemples chargés.");}else loadListings()};
-async function init(){
- if(db){const {data}=await db.auth.getSession();user=data.session?.user||null;db.auth.onAuthStateChange((_event,session)=>{user=session?.user||null;updateAccount()});}
- updateAccount();await loadListings();
-}
-init();'''
+ if(!user){auth();return}
+ if(photo){const path=user.id+"/"+crypto.randomUUID()+"."+photo.name.split(".").pop();const upload=await sb.storage.from("listing-photos").upload(path,photo);if(upload.error){$("pubMsg").textContent=upload.error.message;return}data.image_url=sb.storage.from("listing-photos").getPublicUrl(path).data.publicUrl}
+ data.user_id=user.id;const result=await sb.from("listings").insert(data);if(result.error){$("pubMsg").textContent=result.error.message;return}
+ $("listingForm").reset();modal("pubM",false);await load();
+};
+function detail(id){selected=rows.find(x=>x.id===id);$("detail").innerHTML=`${selected.image_url?`<img class="detail-img" src="${esc(selected.image_url)}">`:"<div class='photo'>🔎</div>"}<h2>${esc(selected.title)}</h2><p>${esc(selected.description)}</p><p>${esc(selected.city)}, ${esc(selected.country)} · ${esc(selected.event_date)}</p><button class="dark" id="contact">Contacter en privé ↗</button>`;$("contact").onclick=contact;modal("detailM")}
+async function contact(){if(!sb){alert("La messagerie privée sera disponible après la configuration de Supabase. Les annonces enregistrées sur cet appareil ne permettent pas encore de contacter leur auteur.");return}if(!user){modal("detailM",false);auth();return}if(selected.user_id===user.id){alert("C'est votre annonce.");return}let r=await sb.rpc("get_or_create_conversation",{p_listing_id:selected.id});if(r.error){alert(r.error.message);return}conversation=r.data;$("chatTitle").textContent=selected.title;modal("detailM",false);modal("chatM");await messages();if(channel)sb.removeChannel(channel);channel=sb.channel("chat"+conversation).on("postgres_changes",{event:"INSERT",schema:"public",table:"messages",filter:"conversation_id=eq."+conversation},p=>addMessage(p.new)).subscribe()}
+function addMessage(m){let d=document.createElement("div");d.className="msg"+(m.sender_id===user.id?" mine":"");d.textContent=m.body;$("messages").appendChild(d);$("messages").scrollTop=$("messages").scrollHeight}
+async function messages(){let r=await sb.from("messages").select("*").eq("conversation_id",conversation).order("created_at");$("messages").innerHTML="";(r.data||[]).forEach(addMessage)}
+$("messageForm").onsubmit=async e=>{e.preventDefault();let body=$("message").value.trim();if(!body)return;let r=await sb.from("messages").insert({conversation_id:conversation,sender_id:user.id,body});if(r.error){$("chatMsg").textContent=r.error.message;return}$("message").value=""};
+["q","cat","place"].forEach(id=>$(id).addEventListener("input",render));$("search").onclick=render;$("demo").onclick=()=>{rows=demo;render()};
+document.querySelectorAll(".x").forEach(b=>b.onclick=()=>b.closest(".modal").hidden=true);document.querySelectorAll(".modal").forEach(m=>m.onclick=e=>{if(e.target===m)m.hidden=true});
+async function init(){if(sb){let r=await sb.auth.getSession();user=r.data.session?.user||null;sb.auth.onAuthStateChange((_e,s)=>{user=s?.user||null;account()})}account();load()}init();

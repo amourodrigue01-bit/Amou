@@ -1,0 +1,24 @@
+create extension if not exists pgcrypto;
+create table if not exists public.profiles(id uuid primary key references auth.users on delete cascade,role text not null default 'user' check(role in('user','admin')));
+create or replace function public.make_profile() returns trigger language plpgsql security definer set search_path=public as $$ begin insert into public.profiles(id) values(new.id);return new;end $$;
+drop trigger if exists new_profile on auth.users;create trigger new_profile after insert on auth.users for each row execute procedure public.make_profile();
+create table if not exists public.listings(id uuid primary key default gen_random_uuid(),user_id uuid not null references auth.users on delete cascade,title text not null check(length(title) between 5 and 90),status text not null check(status in('found','lost')),category text not null,country text not null,city text not null,event_date date not null,description text not null check(length(description) between 10 and 1200),image_url text,is_active boolean not null default true,created_at timestamptz not null default now());
+create table if not exists public.conversations(id uuid primary key default gen_random_uuid(),listing_id uuid not null references public.listings on delete cascade,owner_id uuid not null references auth.users on delete cascade,visitor_id uuid not null references auth.users on delete cascade,created_at timestamptz default now(),unique(listing_id,visitor_id),check(owner_id<>visitor_id));
+create table if not exists public.messages(id uuid primary key default gen_random_uuid(),conversation_id uuid not null references public.conversations on delete cascade,sender_id uuid not null references auth.users on delete cascade,body text not null check(length(body) between 1 and 2000),created_at timestamptz default now());
+alter table public.profiles enable row level security;alter table public.listings enable row level security;alter table public.conversations enable row level security;alter table public.messages enable row level security;
+create policy "profile self read" on public.profiles for select to authenticated using(id=auth.uid());
+create policy "public listings" on public.listings for select to anon,authenticated using(is_active or user_id=auth.uid());
+create policy "insert own listing" on public.listings for insert to authenticated with check(user_id=auth.uid());
+create policy "update own listing" on public.listings for update to authenticated using(user_id=auth.uid()) with check(user_id=auth.uid());
+create policy "delete own listing" on public.listings for delete to authenticated using(user_id=auth.uid());
+create policy "read own conversations" on public.conversations for select to authenticated using(auth.uid() in(owner_id,visitor_id));
+create policy "create conversation as visitor" on public.conversations for insert to authenticated with check(visitor_id=auth.uid() and owner_id<>auth.uid() and exists(select 1 from public.listings l where l.id=listing_id and l.user_id=owner_id and l.is_active));
+create policy "read participant messages" on public.messages for select to authenticated using(exists(select 1 from public.conversations c where c.id=conversation_id and auth.uid() in(c.owner_id,c.visitor_id)));
+create policy "send participant messages" on public.messages for insert to authenticated with check(sender_id=auth.uid() and exists(select 1 from public.conversations c where c.id=conversation_id and auth.uid() in(c.owner_id,c.visitor_id)));
+create or replace function public.get_or_create_conversation(p_listing_id uuid) returns uuid language plpgsql security definer set search_path=public as $$ declare l public.listings;c uuid;begin if auth.uid() is null then raise exception 'Connexion requise';end if;select * into l from public.listings where id=p_listing_id and is_active;if not found or l.user_id=auth.uid() then raise exception 'Annonce indisponible';end if;insert into public.conversations(listing_id,owner_id,visitor_id) values(l.id,l.user_id,auth.uid()) on conflict(listing_id,visitor_id) do update set listing_id=excluded.listing_id returning id into c;return c;end $$;
+revoke all on function public.get_or_create_conversation(uuid) from public;grant execute on function public.get_or_create_conversation(uuid) to authenticated;
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values('listing-photos','listing-photos',true,5242880,array['image/jpeg','image/png','image/webp']) on conflict(id) do nothing;
+create policy "view listing photos" on storage.objects for select to anon,authenticated using(bucket_id='listing-photos');
+create policy "upload own listing photos" on storage.objects for insert to authenticated with check(bucket_id='listing-photos' and (storage.foldername(name))[1]=auth.uid()::text);
+-- Administrateur : update public.profiles set role='admin' where id='UUID_DU_COMPTE';
+-- Ne jamais exposer la clé service_role côté navigateur.
