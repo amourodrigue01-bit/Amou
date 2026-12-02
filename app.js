@@ -1,8 +1,8 @@
-// Configurez ces deux valeurs avec votre projet Supabase (voir README.md).
-const SUPABASE_URL = "https://gjataomshezfzgkhrqjq.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdqYXRhb21zaGV6Znpna2hycWpxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMTc1ODgsImV4cCI6MjExMTc5MzU4OH0.sBEE7lcogy-KsGqLz581nlvgMNjhzdBGoHnelUG5pHc";
-const configured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
-const db = configured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+ Configurez ces deux valeurs avec votre projet Supabase (voir README.md).
+const SUPABASE_URL = "https://VOTRE-PROJET.supabase.co";
+const SUPABASE_ANON_KEY = "VOTRE_CLE_ANON_PUBLIQUE";
+const configured = !SUPABASE_URL.includes("VOTRE-PROJET") && !SUPABASE_ANON_KEY.includes("VOTRE_CLE");
+const db = configured && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
 const $ = id => document.getElementById(id);
 const demoListings = [
@@ -97,4 +97,4 @@ async function init(){
  if(db){const {data}=await db.auth.getSession();user=data.session?.user||null;db.auth.onAuthStateChange((_event,session)=>{user=session?.user||null;updateAccount()});}
  updateAccount();await loadListings();
 }
-init();
+init();'''
